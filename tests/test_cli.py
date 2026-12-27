@@ -350,8 +350,11 @@ def test_run_watch_resamples_fresh_frames_before_giving_up():
     assert not [e for e in events if e["type"] == "unread"]
 
 
-def test_probe_cameras_returns_thumbnails_for_openable_indices():
+def test_probe_cameras_returns_thumbnails_for_openable_indices(monkeypatch):
     from towereye.cli import probe_cameras
+
+    # fake cameras: never wait on a real macOS permission prompt
+    monkeypatch.setattr("towereye.camera_access.ensure_camera_access", lambda **kw: True)
 
     class Cap:
         def __init__(self, ok):
