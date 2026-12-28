@@ -89,7 +89,10 @@ The window is a three-step journey; returning users land on step 3.
    put the named face up, Save this face (two saves per face, nudge the
    rotation between them; it auto-advances). Templates take effect
    immediately. Roll reporting pauses while the panel is open. Uncalibrated
-   dice fall back to Apple Vision OCR.
+   blue dice fall back to Apple Vision OCR. Calibration is blue-only; for other
+   colours, take an empty-tray photo (here or on Play). Those rolls are read by
+   OCR only when three crops agree, and wait for "Post N" before they reach
+   Roll20. Retake the photo when the light or camera changes.
 3. **Play** – pick the die on the tray (chips), Start reading rolls, watch the
    feed with each result popping over it. "stream via OBS" launches OBS with
    its virtual camera. The die choice is shared live with the Chrome

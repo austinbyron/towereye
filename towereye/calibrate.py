@@ -69,7 +69,7 @@ class Calibrator:
             return {"type": "calibrate_error", "reason": "no camera frame yet"}
         path = save_template(frame, value, self.root / self.die)
         if path is None:
-            return {"type": "calibrate_error", "reason": "no die found in frame - check placement and light"}
+            return {"type": "calibrate_error", "reason": "no die found - learning faces only works with blue dice for now; check placement and light"}
         if self.keypoints is not None:
             img = cv2.imread(str(path))
             if img is not None:

@@ -74,3 +74,27 @@ class ReaderChain:
         if cropped:
             return None
         return self._read_crop(frame)  # no die blob: let readers see everything
+
+    def read_agreed(self, frame: np.ndarray, blob: tuple[float, float, float]) -> Reading | None:
+        """Read a die the blue mask can't see. The keypoint reader and the
+        recentring step both assume a blue body, so this is OCR on plain crops.
+        Alone, OCR got 4 of 26 confident answers wrong on known rolls; asking
+        every crop scale to agree left 17 right and 0 wrong (2026-12-27)."""
+        from ..topface import _window
+
+        reader = next((r for r in self.readers if r.name == "apple_vision"), None)
+        if reader is None:
+            return None
+        readings = []
+        for scale in self.crop_scales:
+            crop = _window(frame, *blob, scale)
+            reading = reader.read(crop) if crop.size else None
+            if reading is None or reading.confidence < self.min_confidence:
+                return None
+            if readings and reading.value != readings[0].value:
+                return None
+            readings.append(reading)
+        faces = self.faces()
+        if faces is not None and readings[0].value > faces:
+            return None
+        return Reading(readings[0].value, min(r.confidence for r in readings), "apple_vision_agreed")

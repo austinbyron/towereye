@@ -28,6 +28,10 @@ def dataset_dir() -> Path:
     return data_dir() / "dataset"
 
 
+def tray_file() -> Path:
+    return data_dir() / "tray.npz"
+
+
 def pid_file() -> Path:
     return data_dir() / ".towereye-watch.pid"
 

@@ -16,7 +16,8 @@ from .frames import CameraSource, VideoFileSource
 from .presence import die_present
 from .readers import ReaderChain
 from .settle import SettleDetector, SettleState
-from .topface import die_blob, sharpness
+from .topface import _window, die_blob, sharpness
+from .tray import RollDesk, TrayReference
 
 # frames to pull after a settle so autofocus can catch up (~0.5s at 30fps);
 # the sharpest STABLE one is read
@@ -37,10 +38,10 @@ def _at_frame_edge(blob: tuple[float, float, float], frame: np.ndarray) -> bool:
     return cx < margin or cy < margin or cx > w - margin or cy > h - margin
 
 
-def _die_unmoved(ref: tuple[float, float, float], frame: np.ndarray) -> bool:
+def _die_unmoved(ref: tuple[float, float, float], frame: np.ndarray, locate=die_blob) -> bool:
     """True if the frame's die blob matches the settle frame's position/size —
     guards against reading a frame where the hand already lifted the die."""
-    blob = die_blob(frame)
+    blob = locate(frame)
     if blob is None:
         return False
     (rx, ry, rr), (cx, cy, cr) = ref, blob
@@ -58,6 +59,10 @@ def format_event(event: dict) -> str:
     kind = event["type"]
     if kind == "result":
         return f"You rolled {event['value']} ({event['reader']}, {event['confidence']:.2f})"
+    if kind == "unconfirmed":
+        return f"Looks like {event['value']} - confirm it in the app to post it"
+    if kind == "tray":
+        return "The tray looks different from its empty photo - clear it and retake the photo"
     if kind == "unread":
         return "Could not read the die after resampling - reroll"
     if kind == "reroll":
@@ -102,6 +107,36 @@ def _harvest_on_confirm(logger, template_dir="templates/d20", max_per_face=6,
     return on_confirm
 
 
+def _read_other_die(frames, frame, blob, chain, logger, emit, tray, desk, die) -> None:
+    """A die only the empty-tray photo can see: read it cautiously and hold
+    the result for a person instead of posting it."""
+    desk.clear()  # a new roll replaces one still waiting for an answer
+    extra = list(itertools.islice(frames, POST_SETTLE_FRAMES))
+    candidates = [frame] + [f for f in extra if _die_unmoved(blob, f, tray.find)]
+
+    def focus(f):
+        gray = cv2.cvtColor(_window(f, *blob), cv2.COLOR_BGR2GRAY)
+        return float(cv2.Laplacian(gray, cv2.CV_64F).var())
+
+    settled = max(candidates, key=focus)
+    reading = chain.read_agreed(settled, blob)
+    current_die = die()
+    roll_id = logger.log(settled, reading, context=current_die)
+    if reading is None:
+        emit({"type": "unread", "roll_id": roll_id})
+        return
+    event = {
+        "type": "unconfirmed",
+        "roll_id": roll_id,
+        "value": reading.value,
+        "confidence": reading.confidence,
+        "reader": reading.reader,
+        "die": current_die,
+    }
+    desk.hold(event)
+    emit(event)
+
+
 def run_watch(
     frames: Iterator[np.ndarray],
     detector,
@@ -111,6 +146,8 @@ def run_watch(
     presence: Callable[[np.ndarray], bool] = _watch_gate,
     die: Callable[[], str] = lambda: AUTO,
     paused: Callable[[], bool] = lambda: False,
+    tray: TrayReference | None = None,
+    desk: RollDesk | None = None,
 ) -> None:
     last_read: tuple[float, float, float] | None = None  # blob of the last reported die
     for frame in frames:
@@ -122,6 +159,15 @@ def run_watch(
         result = detector.feed(frame)
         if result.state == SettleState.SETTLED:
             if not presence(result.frame):
+                blob, stale = tray.settle(result.frame) if tray is not None and desk is not None else (None, False)
+                if stale:
+                    emit(tray.state())
+                if blob is not None:
+                    if last_read is None or not _die_unmoved(last_read, result.frame, tray.find):
+                        _read_other_die(frames, result.frame, blob, chain, logger, emit, tray, desk, die)
+                    last_read = blob
+                    detector.reset()
+                    continue
                 # hand retrieval / empty-tray motion: re-arm quietly, don't log;
                 # the die has left, so the next settle anywhere is a new roll
                 last_read = None
@@ -138,6 +184,8 @@ def run_watch(
                 # same die, same spot: a re-settle, not a roll
                 detector.reset()
                 continue
+            if desk is not None:
+                desk.clear()  # a new roll replaces one still waiting for an answer
             candidates = [result.frame]
             if ref is not None:
                 extra = list(itertools.islice(frames, POST_SETTLE_FRAMES))
@@ -262,6 +310,8 @@ def _cmd_watch(args) -> int:
     logger = RollLogger(args.log_dir)
     latest = LatestFrame()
     calibrator = Calibrator(paths.templates_dir(), keypoints=chain.keypoints, latest=lambda: latest.frame)
+    tray = TrayReference(paths.tray_file())
+    desk = RollDesk(tray, logger, latest=lambda: latest.frame)
     hub = None
     if not args.no_hub:
         from .hub import Hub
@@ -271,7 +321,7 @@ def _cmd_watch(args) -> int:
             hub.die = selection.die
             hub.on_set_die = chain.set_die
             hub.on_confirm = _harvest_on_confirm(logger, paths.templates_dir(), die=lambda: selection.die)
-            hub.on_request = calibrator.handle
+            hub.on_request = lambda msg: calibrator.handle(msg) or desk.handle(msg)
             hub.start_in_thread()
             print(f"Hub listening on ws://127.0.0.1:{hub.port}")
         except Exception as exc:
@@ -299,7 +349,8 @@ def _cmd_watch(args) -> int:
         frames = _preview_frames(frames)
     try:
         run_watch(frames, SettleDetector(), chain, logger, _fan_out(hub, logger),
-                  die=lambda: selection.die, paused=lambda: calibrator.active)
+                  die=lambda: selection.die, paused=lambda: calibrator.active,
+                  tray=tray, desk=desk if hub is not None else None)
     except KeyboardInterrupt:
         pass
     finally:

@@ -37,5 +37,9 @@ class RollLogger:
         with self.rows_path.open("a") as f:
             f.write(json.dumps({"id": roll_id, "event": "confirm", "confirmed": value}) + "\n")
 
+    def reject(self, roll_id: str) -> None:
+        with self.rows_path.open("a") as f:
+            f.write(json.dumps({"id": roll_id, "event": "reject"}) + "\n")
+
     def frame_path(self, roll_id: str) -> Path:
         return self.frames_dir / f"{roll_id}.png"

@@ -33,6 +33,8 @@ roadmap.
 - Python 3.10 or newer
 - A camera aimed straight down into the dice tray: a webcam on an arm, or an
   old phone on a mount used as a camera. A clip-on LED light helps a lot.
+- Blue dice with white numbers. Other colors are in progress and are not read by
+  the released app yet.
 - Chrome (for the Roll20 / Beyond20 extension) and OBS (for the overlay)
 
 The first run asks for camera permission. macOS grants it to the app that

@@ -21,6 +21,7 @@
   .nav { display: flex; justify-content: space-between; margin-top: 18px; }
 
   /* stepper */
+  #trayCard.stale { border-color: #e0a030; }
   .steps { display: flex; align-items: center; margin: 16px 0 20px; }
   .step { display: flex; align-items: center; gap: 8px; color: #6f7b8b; font-weight: 600; cursor: pointer; }
   .step .n { width: 24px; height: 24px; border-radius: 50%; background: #232b36; display: inline-flex; align-items: center; justify-content: center; font-size: 12px; }
@@ -109,6 +110,16 @@
   <div id="rollPop"></div>
 </div>
 
+<!-- shared empty-tray photo card; JS moves it into the active step -->
+<div id="trayCard" class="card" hidden>
+  <h3>Dice that aren't blue</h3>
+  <div class="muted" id="trayText"></div>
+  <div class="row" style="margin-top:10px">
+    <button id="traySave" disabled>Take empty-tray photo</button>
+    <span class="note" id="trayNote"></span>
+  </div>
+</div>
+
 <section id="stepCamera">
   <h2>Point a camera at your tray</h2>
   <p class="lead">Any camera works: a webcam on an arm, an old iPhone as Continuity Camera, or a phone camera app. Aim it straight down into the tray, then find it here.</p>
@@ -129,9 +140,10 @@
 
 <section id="stepDice" hidden>
   <h2>Teach it your dice</h2>
-  <p class="lead">Show each face once or twice and towereye learns that die's lettering. Uncalibrated dice still work through Apple's text recognition, just less reliably.</p>
+  <p class="lead">Show each face once or twice and towereye learns that die's lettering. This works with blue dice with white numbers for now. Other dice can be read with an empty-tray photo, below.</p>
   <div id="diceFeedSlot"></div>
   <div id="diceList"></div>
+  <div id="diceTraySlot"></div>
   <div id="calPanel" hidden>
     <div class="row" style="justify-content:space-between">
       <span id="calFace">face 1</span>
@@ -160,6 +172,14 @@
     <button id="stop" class="danger big" hidden>Stop</button>
   </div>
   <div id="playFeedSlot"></div>
+  <div id="askRoll" class="card" hidden>
+    <h3 id="askText"></h3>
+    <div class="row">
+      <button id="askYes" class="primary big"></button>
+      <button id="askNo">Wrong, don't post</button>
+    </div>
+  </div>
+  <div id="playTraySlot"></div>
   <div class="hint" id="extHint">Rolls appear in your Roll20 chat through the towereye Chrome extension; pick the die from its toolbar icon or here.</div>
   <div class="card" id="streamCard">
     <h3>Show it on stream <span class="muted">Discord, Twitch… via OBS</span></h3>
@@ -235,6 +255,9 @@
     const slot = name === "dice" ? $("diceFeedSlot") : name === "play" ? $("playFeedSlot") : null;
     const wrap = $("feedWrap");
     if (slot) { slot.appendChild(wrap); wrap.hidden = false; } else { wrap.hidden = true; }
+    const traySlot = name === "dice" ? $("diceTraySlot") : name === "play" ? $("playTraySlot") : null;
+    if (traySlot) traySlot.appendChild($("trayCard"));
+    $("trayCard").hidden = !traySlot;
     if (name === "dice") enterDice();
     if (name !== "dice" && cal.die) hubSend({ type: "calibrate_stop" });
     if (name === "play") store.set("setupDone", true);
@@ -522,6 +545,30 @@
   $("calDone").onclick = () => hubSend({ type: "calibrate_stop" });
   function showStepMarks() { document.querySelectorAll(".step").forEach((el) => { if (el.dataset.step === "dice") el.classList.toggle("done", Object.values(pools).some(calibrated)); }); }
 
+  // ---- empty-tray photo: lets the watch find dice that aren't blue ----
+  function renderTray(t) {
+    $("trayText").textContent = t.stale
+      ? "The light or camera has moved since your empty-tray photo. Take the dice out and take a new one."
+      : t.ready
+        ? "Empty-tray photo saved. Rolls from other dice wait for your OK before they post. Retake it if the light or camera changes."
+        : "To read other colors, take the dice out of the tray and take a photo of it empty. Those rolls wait for your OK before they post.";
+    $("traySave").textContent = t.ready ? "Retake empty-tray photo" : "Take empty-tray photo";
+    $("trayCard").classList.toggle("stale", !!t.stale);
+  }
+  renderTray({});
+  $("traySave").onclick = () => { $("trayNote").textContent = ""; hubSend({ type: "tray_capture" }); };
+
+  let asking = null;
+  function ask(e) {
+    asking = e;
+    $("askRoll").hidden = !e;
+    if (!e) return;
+    $("askText").textContent = `Looks like ${e.value}. Is that right?`;
+    $("askYes").textContent = `Post ${e.value}`;
+  }
+  $("askYes").onclick = () => { if (asking) hubSend({ type: "accept_roll", roll_id: asking.roll_id }); };
+  $("askNo").onclick = () => { if (asking) hubSend({ type: "reject_roll", roll_id: asking.roll_id }); };
+
   // ---- play: die chips ----
   function renderChips() {
     const box = $("chips");
@@ -545,14 +592,20 @@
       $("dotHub").className = "dot on";
       hubSend({ type: "set_die", die });   // this window's choice wins on connect
       hubSend({ type: "templates" });
+      hubSend({ type: "tray" });
+      $("traySave").disabled = false;
     };
-    ws.onclose = () => { $("dotHub").className = "dot"; cal.die = null; $("calPanel").hidden = true; $("diceList").hidden = false; setTimeout(connectHub, 3000); };
+    ws.onclose = () => { $("traySave").disabled = true; ask(null); $("dotHub").className = "dot"; cal.die = null; $("calPanel").hidden = true; $("diceList").hidden = false; setTimeout(connectHub, 3000); };
     ws.onerror = () => ws.close();
     ws.onmessage = (m) => {
       let e; try { e = JSON.parse(m.data); } catch { return; }
       if (e.type === "history") return;
       if (e.type === "die") { if (e.die !== die) { die = e.die; store.set("die", die); renderChips(); } return; }
       if (onCalibrateEvent(e)) return;
+      if (e.type === "tray") { renderTray(e); $("trayNote").textContent = ""; return; }
+      if (e.type === "tray_error") { $("trayNote").textContent = e.reason; return; }
+      if (e.type === "unconfirmed") { ask(e); log(`looks like ${e.value}: waiting for your OK`); return; }
+      if (["result", "unread", "rejected"].includes(e.type)) ask(null);
       if (e.type === "result") { showRoll(e); log(`roll ${e.value} (${e.die || "auto"}, ${e.reader} ${Number(e.confidence).toFixed(2)})`); }
       else if (e.type === "reroll") log("die at the tray edge — reroll");
       else if (e.type === "unread") log("couldn't read that one — reroll");
